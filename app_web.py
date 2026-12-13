@@ -1,3 +1,4 @@
+import io
 import streamlit as st
 import pandas as pd
 import classifica_burraco as cb
@@ -9,7 +10,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# Stile CSS ottimizzato per smartphone (spazio in alto per non coprire il titolo)
+# Stile CSS ottimizzato per smartphone
 st.markdown("""
     <style>
     .stApp { background-color: #fbf7ec; }
@@ -68,8 +69,9 @@ with st.sidebar:
         
         if file_caricato is not None:
             try:
+                raw_bytes = file_caricato.read()
                 xlsx_bytes, cl = cb.elabora_bytes(
-                    file_caricato.read(),
+                    raw_bytes,
                     smazzate=smazzate,
                     spareggio=spareggio
                 )
@@ -80,7 +82,7 @@ with st.sidebar:
                 with open("ultima_classifica.xlsx", "wb") as f:
                     f.write(xlsx_bytes)
                     
-                st.success("Classifica aggiornata!")
+                st.success("Classifica e partite aggiornate!")
                 
                 st.download_button(
                     label="📥 Scarica Excel aggiornato",
@@ -91,73 +93,104 @@ with st.sidebar:
             except Exception as e:
                 st.error(f"Errore durante l'elaborazione: {e}")
 
-# ── AREA PUBBLICA (SOLA LETTURA OTTIMIZZATA PER SMARTPHONE) ──────────────────
+# ── RECUPERO DATI SALVATI ────────────────────────────────────────────────────
 cl_da_mostrare = st.session_state.get("classifica")
+bytes_excel = st.session_state.get("excel_pronto")
 
-if cl_da_mostrare is None:
+if cl_da_mostrare is None or bytes_excel is None:
     try:
         with open("ultima_classifica.xlsx", "rb") as f:
-            _, cl_da_mostrare = cb.elabora_bytes(f.read())
+            bytes_excel = f.read()
+            _, cl_da_mostrare = cb.elabora_bytes(bytes_excel)
     except FileNotFoundError:
         pass
 
+# ── AREA PUBBLICA A SCHEDE (CLASSIFICA + DETTAGLIO PARTITE) ──────────────────
 if cl_da_mostrare is not None:
-    # Podio compatto
-    primi = [r for r in cl_da_mostrare.righe if r.posizione is not None][:3]
-    if primi:
-        medaglie = {1: "🥇", 2: "🥈", 3: "🥉"}
-        html_podio = ""
-        for r in primi:
-            classe = f"podio-{r.posizione}" if r.posizione in (1, 2, 3) else "podio-3"
-            icona = medaglie.get(r.posizione, f"{r.posizione}°")
-            html_podio += f"""
-            <div class="podio-riga {classe}">
-                <span>{icona} {r.nome}</span>
-                <span class="podio-vp">{r.totale_vp} VP</span>
-            </div>
-            """
-        st.markdown(html_podio, unsafe_allow_html=True)
-        st.write("")
+    tab1, tab2 = st.tabs(["🏆 Classifica Generale", "📋 Dettaglio Partite"])
 
-    # Costruzione della tabella in sola lettura
-    intestazione, righe = cl_da_mostrare.tabella()
-    
-    # Date complete con anno (es. 13/12/26)
-    date_str = [d.strftime("%d/%m/%y") for d in cl_da_mostrare.date]
-    colonne_mobile = ["Pos.", "Giocatore", "Tot. VP", "Diff.", *date_str]
-    
-    righe_formattate = []
-    for n, riga in enumerate(righe):
-        nome, *resto = riga
-        ass = cl_da_mostrare.righe[n].assenze
-        vp = ["–" if v is None else (f"{v}*" if cl_da_mostrare.date[i] in ass else str(v))
-              for i, v in enumerate(resto[:len(cl_da_mostrare.date)])]
-        tot, diff, pos = resto[len(cl_da_mostrare.date):]
-        
-        pos_str = "–" if pos is None else f"{pos}°"
-        tot_str = "–" if tot is None else str(tot)
-        diff_str = "–" if diff is None else f"{int(round(diff)):+d}".replace("+0", "0")
-        
-        righe_formattate.append([pos_str, nome, tot_str, diff_str, *vp])
+    # SCHEDA 1: CLASSIFICA E PODIO
+    with tab1:
+        primi = [r for r in cl_da_mostrare.righe if r.posizione is not None][:3]
+        if primi:
+            medaglie = {1: "🥇", 2: "🥈", 3: "🥉"}
+            html_podio = ""
+            for r in primi:
+                classe = f"podio-{r.posizione}" if r.posizione in (1, 2, 3) else "podio-3"
+                icona = medaglie.get(r.posizione, f"{r.posizione}°")
+                html_podio += f"""
+                <div class="podio-riga {classe}">
+                    <span>{icona} {r.nome}</span>
+                    <span class="podio-vp">{r.totale_vp} VP</span>
+                </div>
+                """
+            st.markdown(html_podio, unsafe_allow_html=True)
+            st.write("")
 
-    df = pd.DataFrame(righe_formattate, columns=colonne_mobile)
-    
-    st.dataframe(
-        df,
-        use_container_width=True,
-        hide_index=True,
-        height=450,
-        column_config={
-            "Pos.": st.column_config.TextColumn(width="small"),
-            "Giocatore": st.column_config.TextColumn(width="medium"),
-            "Tot. VP": st.column_config.TextColumn(width="small"),
-            "Diff.": st.column_config.TextColumn(width="small"),
-        }
-    )
-    
-    if any(r.assenze for r in cl_da_mostrare.righe):
-        st.caption(f"* Comprende {cl_da_mostrare.vp_assenti} VP assegnati per partite non giocate.")
+        intestazione, righe = cl_da_mostrare.tabella()
+        date_str = [d.strftime("%d/%m/%y") for d in cl_da_mostrare.date]
+        colonne_mobile = ["Pos.", "Giocatore", "Tot. VP", "Diff.", *date_str]
         
+        righe_formattate = []
+        for n, riga in enumerate(righe):
+            nome, *resto = riga
+            ass = cl_da_mostrare.righe[n].assenze
+            vp = ["–" if v is None else (f"{v}*" if cl_da_mostrare.date[i] in ass else str(v))
+                  for i, v in enumerate(resto[:len(cl_da_mostrare.date)])]
+            tot, diff, pos = resto[len(cl_da_mostrare.date):]
+            
+            pos_str = "–" if pos is None else f"{pos}°"
+            tot_str = "–" if tot is None else str(tot)
+            diff_str = "–" if diff is None else f"{int(round(diff)):+d}".replace("+0", "0")
+            
+            righe_formattate.append([pos_str, nome, tot_str, diff_str, *vp])
+
+        df = pd.DataFrame(righe_formattate, columns=colonne_mobile)
+        
+        st.dataframe(
+            df,
+            use_container_width=True,
+            hide_index=True,
+            height=450,
+            column_config={
+                "Pos.": st.column_config.TextColumn(width="small"),
+                "Giocatore": st.column_config.TextColumn(width="medium"),
+                "Tot. VP": st.column_config.TextColumn(width="small"),
+                "Diff.": st.column_config.TextColumn(width="small"),
+            }
+        )
+        
+        if any(r.assenze for r in cl_da_mostrare.righe):
+            st.caption(f"* Comprende {cl_da_mostrare.vp_assenti} VP assegnati per partite non giocate.")
+
+    # SCHEDA 2: DETTAGLIO DEL FOGLIO EXCEL "PARTITE EFFETTUATE"
+    with tab2:
+        if bytes_excel is not None:
+            try:
+                # Legge direttamente il foglio "partite effettuate"
+                df_partite = pd.read_excel(io.BytesIO(bytes_excel), sheet_name="partite effettuate")
+                
+                # Formatta la prima colonna se contiene date
+                prima_col = df_partite.columns[0]
+                df_partite[prima_col] = pd.to_datetime(df_partite[prima_col], errors="ignore")
+                if pd.api.types.is_datetime64_any_dtype(df_partite[prima_col]):
+                    # Ordina dalla partita più recente a quella più vecchia
+                    df_partite = df_partite.sort_values(by=prima_col, ascending=False)
+                    df_partite[prima_col] = df_partite[prima_col].dt.strftime("%d/%m/%y")
+
+                # Casella di ricerca rapida per giocatore o data
+                cerca = st.text_input("🔍 Cerca giocatore o data (es. Rossi oppure 13/12/26):", "")
+                if cerca.strip():
+                    maschera = df_partite.astype(str).apply(
+                        lambda riga: riga.str.contains(cerca.strip(), case=False, na=False)
+                    ).any(axis=1)
+                    df_partite = df_partite[maschera]
+
+                st.dataframe(df_partite, use_container_width=True, hide_index=True, height=480)
+                st.caption(f"Totale partite visualizzate: {len(df_partite)}")
+            except Exception as e:
+                st.warning(f"Impossibile leggere il foglio 'partite effettuate': {e}")
+
     if cl_da_mostrare.avvisi and password == "utes2026":
         with st.expander(f"⚠️ Avvisi di controllo ({len(cl_da_mostrare.avvisi)})"):
             for avviso in cl_da_mostrare.avvisi:
