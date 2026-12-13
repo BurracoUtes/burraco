@@ -1,4 +1,5 @@
 import io
+import openpyxl
 import streamlit as st
 import pandas as pd
 import classifica_burraco as cb
@@ -163,33 +164,40 @@ if cl_da_mostrare is not None:
         if any(r.assenze for r in cl_da_mostrare.righe):
             st.caption(f"* Comprende {cl_da_mostrare.vp_assenti} VP assegnati per partite non giocate.")
 
-    # SCHEDA 2: DETTAGLIO DEL FOGLIO EXCEL "PARTITE EFFETTUATE"
+    # SCHEDA 2: DETTAGLIO PARTITE USANDO DIRETTAMENTE IL TUO MOTORE DI CALCOLO
     with tab2:
         if bytes_excel is not None:
             try:
-                # Legge direttamente il foglio "partite effettuate"
-                df_partite = pd.read_excel(io.BytesIO(bytes_excel), sheet_name="partite effettuate")
+                wb = openpyxl.load_workbook(io.BytesIO(bytes_excel), data_only=True)
+                partite, _, _ = cb.leggi_partite(wb)
                 
-                # Formatta la prima colonna se contiene date
-                prima_col = df_partite.columns[0]
-                df_partite[prima_col] = pd.to_datetime(df_partite[prima_col], errors="ignore")
-                if pd.api.types.is_datetime64_any_dtype(df_partite[prima_col]):
-                    # Ordina dalla partita più recente a quella più vecchia
-                    df_partite = df_partite.sort_values(by=prima_col, ascending=False)
-                    df_partite[prima_col] = df_partite[prima_col].dt.strftime("%d/%m/%y")
+                # Ordina dalla data più recente a quella più vecchia
+                partite_ordinate = sorted(partite, key=lambda p: p.data, reverse=True)
+                
+                righe_dettaglio = []
+                for p in partite_ordinate:
+                    righe_dettaglio.append({
+                        "Data": p.data.strftime("%d/%m/%y"),
+                        "Coppia Fissa": f"{p.fissa[0]} - {p.fissa[1]}",
+                        "Coppia Mobile": f"{p.mobile[0]} - {p.mobile[1]}",
+                        "Punti Fissa": int(round(p.punti_fissa)),
+                        "Punti Mobile": int(round(p.punti_mobile)),
+                    })
+                
+                df_partite = pd.DataFrame(righe_dettaglio)
 
                 # Casella di ricerca rapida per giocatore o data
                 cerca = st.text_input("🔍 Cerca giocatore o data (es. Rossi oppure 13/12/26):", "")
-                if cerca.strip():
+                if cerca.strip() and not df_partite.empty:
                     maschera = df_partite.astype(str).apply(
-                        lambda riga: riga.str.contains(cerca.strip(), case=False, na=False)
+                        lambda col: col.str.contains(cerca.strip(), case=False, na=False)
                     ).any(axis=1)
                     df_partite = df_partite[maschera]
 
                 st.dataframe(df_partite, use_container_width=True, hide_index=True, height=480)
                 st.caption(f"Totale partite visualizzate: {len(df_partite)}")
             except Exception as e:
-                st.warning(f"Impossibile leggere il foglio 'partite effettuate': {e}")
+                st.warning(f"Impossibile leggere le partite: {e}")
 
     if cl_da_mostrare.avvisi and password == "utes2026":
         with st.expander(f"⚠️ Avvisi di controllo ({len(cl_da_mostrare.avvisi)})"):
