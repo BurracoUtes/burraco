@@ -55,6 +55,28 @@ st.markdown("""
 st.markdown('<div class="titolo-app">🃏 Burraco Utes Italiano - Classifica e dettaglio degli scores</div>', unsafe_allow_html=True)
 st.markdown('<div class="sottotitolo-app">Torneo Mitchell · Università di tutte le età e del tempo libero</div>', unsafe_allow_html=True)
 
+
+def elabora_solo_partite(raw_bytes: bytes, smazzate: int = 4, spareggio: str = "nessuno"):
+    """Legge SOLO dal foglio 'partite effettuate', ignorando il vecchio foglio 'classifica'."""
+    wb = openpyxl.load_workbook(io.BytesIO(raw_bytes))
+    partite, _, avvisi = cb.leggi_partite(wb)
+    
+    # elenco_nomi=[] forza il calcolo usando solo i giocatori presenti nelle partite
+    cl = cb.calcola_classifica(
+        partite=partite,
+        elenco_nomi=[],
+        smazzate=smazzate,
+        spareggio=spareggio
+    )
+    cl.avvisi = avvisi + cl.avvisi
+    
+    # Riscrive il foglio 'classifica' pulito per il download Excel
+    cb.scrivi_classifica(wb, cl)
+    uscita = io.BytesIO()
+    wb.save(uscita)
+    return uscita.getvalue(), cl
+
+
 # ── AREA ORGANIZZATORE ───────────────────────────────────────────────────────
 with st.sidebar:
     st.header("Area Organizzatore")
@@ -71,7 +93,7 @@ with st.sidebar:
         if file_caricato is not None:
             try:
                 raw_bytes = file_caricato.read()
-                xlsx_bytes, cl = cb.elabora_bytes(
+                xlsx_bytes, cl = elabora_solo_partite(
                     raw_bytes,
                     smazzate=smazzate,
                     spareggio=spareggio
@@ -102,7 +124,7 @@ if cl_da_mostrare is None or bytes_excel is None:
     try:
         with open("ultima_classifica.xlsx", "rb") as f:
             bytes_excel = f.read()
-            _, cl_da_mostrare = cb.elabora_bytes(bytes_excel)
+            _, cl_da_mostrare = elabora_solo_partite(bytes_excel)
     except FileNotFoundError:
         pass
 
@@ -164,14 +186,13 @@ if cl_da_mostrare is not None:
         if any(r.assenze for r in cl_da_mostrare.righe):
             st.caption(f"* Comprende {cl_da_mostrare.vp_assenti} VP assegnati per partite non giocate.")
 
-    # SCHEDA 2: DETTAGLIO PARTITE USANDO DIRETTAMENTE IL TUO MOTORE DI CALCOLO
+    # SCHEDA 2: DETTAGLIO PARTITE
     with tab2:
         if bytes_excel is not None:
             try:
                 wb = openpyxl.load_workbook(io.BytesIO(bytes_excel), data_only=True)
                 partite, _, _ = cb.leggi_partite(wb)
                 
-                # Ordina dalla data più recente a quella più vecchia
                 partite_ordinate = sorted(partite, key=lambda p: p.data, reverse=True)
                 
                 righe_dettaglio = []
@@ -186,7 +207,6 @@ if cl_da_mostrare is not None:
                 
                 df_partite = pd.DataFrame(righe_dettaglio)
 
-                # Casella di ricerca rapida per giocatore o data
                 cerca = st.text_input("🔍 Cerca giocatore o data (es. Rossi oppure 13/12/26):", "")
                 if cerca.strip() and not df_partite.empty:
                     maschera = df_partite.astype(str).apply(
