@@ -9,22 +9,22 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# Stile CSS ottimizzato per smartphone (titolo compatto e podio slim)
+# Stile CSS ottimizzato per smartphone (spazio in alto per non coprire il titolo)
 st.markdown("""
     <style>
     .stApp { background-color: #fbf7ec; }
-    .block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
+    .block-container { padding-top: 2.8rem !important; padding-bottom: 2rem; }
     .titolo-app {
         color: #0f4c2a;
-        font-size: 1.35rem;
+        font-size: 1.3rem;
         font-weight: 800;
-        line-height: 1.2;
-        margin-bottom: 0.2rem;
+        line-height: 1.25;
+        margin-bottom: 0.25rem;
     }
     .sottotitolo-app {
         color: #6b7280;
         font-size: 0.85rem;
-        margin-bottom: 1rem;
+        margin-bottom: 0.9rem;
     }
     .podio-riga {
         display: flex;
@@ -53,7 +53,7 @@ st.markdown("""
 st.markdown('<div class="titolo-app">🃏 Burraco Utes Italiano - Classifica e dettaglio degli scores</div>', unsafe_allow_html=True)
 st.markdown('<div class="sottotitolo-app">Torneo Mitchell · Università di tutte le età e del tempo libero</div>', unsafe_allow_html=True)
 
-# ── AREA ORGANIZZATORE (MENU LATERALE NASCOSTO DI DEFAULT SU TELEFONO) ─────
+# ── AREA ORGANIZZATORE ───────────────────────────────────────────────────────
 with st.sidebar:
     st.header("Area Organizzatore")
     password = st.text_input("Password per aggiornare", type="password")
@@ -102,7 +102,7 @@ if cl_da_mostrare is None:
         pass
 
 if cl_da_mostrare is not None:
-    # Podio compatto in 3 righe sottili
+    # Podio compatto
     primi = [r for r in cl_da_mostrare.righe if r.posizione is not None][:3]
     if primi:
         medaglie = {1: "🥇", 2: "🥈", 3: "🥉"}
@@ -117,13 +117,13 @@ if cl_da_mostrare is not None:
             </div>
             """
         st.markdown(html_podio, unsafe_allow_html=True)
-        st.write("") # piccolo spazio
+        st.write("")
 
     # Costruzione della tabella in sola lettura
     intestazione, righe = cl_da_mostrare.tabella()
     
-    # Ordiniamo le colonne mettendo Posizione e Giocatore subito visibili a sinistra su smartphone
-    date_str = [d.strftime("%d/%m") for d in cl_da_mostrare.date]
+    # Date complete con anno (es. 13/12/26)
+    date_str = [d.strftime("%d/%m/%y") for d in cl_da_mostrare.date]
     colonne_mobile = ["Pos.", "Giocatore", "Tot. VP", "Diff.", *date_str]
     
     righe_formattate = []
