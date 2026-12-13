@@ -2,25 +2,62 @@ import streamlit as st
 import pandas as pd
 import classifica_burraco as cb
 
-st.set_page_config(page_title="Burraco UTES · Classifica", page_icon="🃏", layout="wide")
+st.set_page_config(
+    page_title="Burraco Utes Italiano - Classifica e dettaglio degli scores",
+    page_icon="🃏",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
 
-# Stile grafico con i colori del tavolo da gioco (Verde e Oro)
+# Stile CSS ottimizzato per smartphone (titolo compatto e podio slim)
 st.markdown("""
     <style>
     .stApp { background-color: #fbf7ec; }
-    h1 { color: #0f4c2a; }
+    .block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
+    .titolo-app {
+        color: #0f4c2a;
+        font-size: 1.35rem;
+        font-weight: 800;
+        line-height: 1.2;
+        margin-bottom: 0.2rem;
+    }
+    .sottotitolo-app {
+        color: #6b7280;
+        font-size: 0.85rem;
+        margin-bottom: 1rem;
+    }
+    .podio-riga {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 12px;
+        border-radius: 8px;
+        margin-bottom: 5px;
+        font-size: 0.9rem;
+        color: #1f2937;
+    }
+    .podio-1 { background-color: #fff0b3; border-left: 5px solid #e0b84a; font-weight: 700; }
+    .podio-2 { background-color: #e8ebef; border-left: 5px solid #9ca3af; font-weight: 600; }
+    .podio-3 { background-color: #f5dcc6; border-left: 5px solid #c98b5a; font-weight: 600; }
+    .podio-vp {
+        background-color: rgba(255, 255, 255, 0.7);
+        padding: 2px 8px;
+        border-radius: 12px;
+        font-weight: 700;
+        font-size: 0.85rem;
+        white-space: nowrap;
+    }
     </style>
 """, unsafe_allow_html=True)
 
-st.title("🃏 Burraco UTES · Classifica Torneo Mitchell")
-st.caption("Università di tutte le età e del tempo libero")
+st.markdown('<div class="titolo-app">🃏 Burraco Utes Italiano - Classifica e dettaglio degli scores</div>', unsafe_allow_html=True)
+st.markdown('<div class="sottotitolo-app">Torneo Mitchell · Università di tutte le età e del tempo libero</div>', unsafe_allow_html=True)
 
-# ── AREA ORGANIZZATORE (PROTETTA DA PASSWORD) ───────────────────────────────
+# ── AREA ORGANIZZATORE (MENU LATERALE NASCOSTO DI DEFAULT SU TELEFONO) ─────
 with st.sidebar:
     st.header("Area Organizzatore")
     password = st.text_input("Password per aggiornare", type="password")
     
-    # Cambia "utes2026" con la password che preferisci
     if password == "utes2026":
         st.success("Accesso effettuato")
         smazzate = st.radio("Tabella VP:", [4, 3], format_func=lambda x: f"{x} smazzate")
@@ -31,22 +68,19 @@ with st.sidebar:
         
         if file_caricato is not None:
             try:
-                # Usa direttamente la funzione web già pronta nel tuo file!
                 xlsx_bytes, cl = cb.elabora_bytes(
                     file_caricato.read(),
                     smazzate=smazzate,
                     spareggio=spareggio
                 )
                 
-                # Salva in memoria per la visualizzazione pubblica
                 st.session_state["classifica"] = cl
                 st.session_state["excel_pronto"] = xlsx_bytes
                 
-                # Salva anche su disco per mantenerla visibile agli altri utenti
                 with open("ultima_classifica.xlsx", "wb") as f:
                     f.write(xlsx_bytes)
                     
-                st.success("Classifica calcolata e pubblicata!")
+                st.success("Classifica aggiornata!")
                 
                 st.download_button(
                     label="📥 Scarica Excel aggiornato",
@@ -57,10 +91,9 @@ with st.sidebar:
             except Exception as e:
                 st.error(f"Errore durante l'elaborazione: {e}")
 
-# ── AREA PUBBLICA (SOLA LETTURA PER I GIOCATORI) ─────────────────────────────
+# ── AREA PUBBLICA (SOLA LETTURA OTTIMIZZATA PER SMARTPHONE) ──────────────────
 cl_da_mostrare = st.session_state.get("classifica")
 
-# Se l'utente apre la pagina senza aver caricato nulla, legge l'ultimo file salvato
 if cl_da_mostrare is None:
     try:
         with open("ultima_classifica.xlsx", "rb") as f:
@@ -69,26 +102,29 @@ if cl_da_mostrare is None:
         pass
 
 if cl_da_mostrare is not None:
-    # Podio dei primi 3
+    # Podio compatto in 3 righe sottili
     primi = [r for r in cl_da_mostrare.righe if r.posizione is not None][:3]
     if primi:
-        st.subheader("🏆 Podio attuale")
-        cols = st.columns(len(primi))
-        medaglie = {1: "🥇 1° Posto", 2: "🥈 2° Posto", 3: "🥉 3° Posto"}
-        for col, r in zip(cols, primi):
-            titolo = medaglie.get(r.posizione, f"{r.posizione}° Posto")
-            col.metric(label=titolo, value=r.nome, delta=f"{r.totale_vp} VP")
+        medaglie = {1: "🥇", 2: "🥈", 3: "🥉"}
+        html_podio = ""
+        for r in primi:
+            classe = f"podio-{r.posizione}" if r.posizione in (1, 2, 3) else "podio-3"
+            icona = medaglie.get(r.posizione, f"{r.posizione}°")
+            html_podio += f"""
+            <div class="podio-riga {classe}">
+                <span>{icona} {r.nome}</span>
+                <span class="podio-vp">{r.totale_vp} VP</span>
+            </div>
+            """
+        st.markdown(html_podio, unsafe_allow_html=True)
+        st.write("") # piccolo spazio
 
-    st.divider()
-    
     # Costruzione della tabella in sola lettura
     intestazione, righe = cl_da_mostrare.tabella()
     
-    # Formatta le date e gli asterischi delle assenze come faceva il tuo programma
-    intestazione_formattata = [
-        d.strftime("%d/%m/%y") if hasattr(d, "strftime") else str(d) 
-        for d in intestazione
-    ]
+    # Ordiniamo le colonne mettendo Posizione e Giocatore subito visibili a sinistra su smartphone
+    date_str = [d.strftime("%d/%m") for d in cl_da_mostrare.date]
+    colonne_mobile = ["Pos.", "Giocatore", "Tot. VP", "Diff.", *date_str]
     
     righe_formattate = []
     for n, riga in enumerate(righe):
@@ -100,14 +136,24 @@ if cl_da_mostrare is not None:
         
         pos_str = "–" if pos is None else f"{pos}°"
         tot_str = "–" if tot is None else str(tot)
-        diff_str = "–" if diff is None else f"{int(round(diff)):+d}".replace("+", "+")
+        diff_str = "–" if diff is None else f"{int(round(diff)):+d}".replace("+0", "0")
         
-        righe_formattate.append([nome, *vp, tot_str, diff_str, pos_str])
+        righe_formattate.append([pos_str, nome, tot_str, diff_str, *vp])
 
-    df = pd.DataFrame(righe_formattate, columns=intestazione_formattata)
+    df = pd.DataFrame(righe_formattate, columns=colonne_mobile)
     
-    st.subheader("📊 Classifica Generale")
-    st.dataframe(df, use_container_width=True, hide_index=True)
+    st.dataframe(
+        df,
+        use_container_width=True,
+        hide_index=True,
+        height=450,
+        column_config={
+            "Pos.": st.column_config.TextColumn(width="small"),
+            "Giocatore": st.column_config.TextColumn(width="medium"),
+            "Tot. VP": st.column_config.TextColumn(width="small"),
+            "Diff.": st.column_config.TextColumn(width="small"),
+        }
+    )
     
     if any(r.assenze for r in cl_da_mostrare.righe):
         st.caption(f"* Comprende {cl_da_mostrare.vp_assenti} VP assegnati per partite non giocate.")
