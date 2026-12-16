@@ -1,0 +1,23 @@
+name: Keep Streamlit Awake
+
+on:
+  schedule:
+    # Gira alle 11:45, 15:45 e 19:45 (ora italiana invernale CET; d'estate sposta indietro di 1 ora)
+    - cron: '45 10,14,18 * * *'
+  workflow_dispatch: # Permette di avviarlo anche manualmente per testarlo
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Selenium
+        run: pip install selenium
+      - name: Visit and wake app
+        env:
+          STREAMLIT_APP_URL: "https://burraco-mydkaz2vpy4eutbwmzjzxd.streamlit.app"
+        run: python wake_app.py
