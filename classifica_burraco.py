@@ -8,6 +8,10 @@ con la tabella a 3 o 4 smazzate e riempie il foglio "classifica": una riga per
 giocatore, una colonna per data, poi Totale VP, Diff. punti e Posizione.
 
 REGOLE APPLICATE
+  * Il punteggio di partenza del foglio "score iniziale" (colonna A nome,
+    colonna B punti) si somma al Totale VP e vale quindi per la Posizione.
+    Non modifica la differenza punti. Se un nome e' scritto in modo leggermente
+    diverso viene abbinato lo stesso, con un avviso.
   * La differenza e' punteggio coppia fissa - punteggio coppia mobile.
     Si usa il valore assoluto per cercare la fascia, e i VP piu' alti vanno
     alla coppia che ha fatto piu' punti (a differenza 0: 10-10).
@@ -40,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import difflib
 import io
 import sys
 from collections import defaultdict
@@ -67,6 +72,7 @@ VP_ASSENTE = 8                      # VP assegnati a chi non gioca in una data
 
 FOGLIO_PARTITE = "partite effettuate"
 FOGLIO_CLASSIFICA = "classifica"
+FOGLIO_SCORE = "score iniziale"
 
 
 def vp_da_differenza(differenza: float, smazzate: int = 4) -> tuple[int, int]:
@@ -103,6 +109,7 @@ class RigaClassifica:
     posizione: int | None = None                # None = non ha mai giocato
     assenze: dict = field(default_factory=dict)  # data -> partite non giocate (VP assegnati)
     giocate: dict = field(default_factory=dict)  # data -> partite giocate
+    iniziale: float | None = None               # punteggio di partenza
 
 
 @dataclass
@@ -114,15 +121,18 @@ class Classifica:
     spareggio: str = "nessuno"
     vp_assenti: int | None = None
     assenza_per_partita: bool = True
+    con_score: bool = False                     # c'e' la colonna "Score iniziale"
 
     def tabella(self):
         """(intestazione, righe) pronte da mostrare o scrivere; None = cella vuota."""
-        intestazione = ["Nomi", *self.date, "Totale VP", "Diff. punti", "Posizione"]
+        score = ["Score iniziale"] if self.con_score else []
+        intestazione = ["Nomi", *score, *self.date, "Totale VP", "Diff. punti", "Posizione"]
         righe = []
         for r in self.righe:
-            giocato = bool(r.vp)
+            giocato = bool(r.vp) or r.iniziale is not None
             righe.append([
                 r.nome,
+                *([r.iniziale] if self.con_score else []),
                 *[r.vp.get(d) for d in self.date],
                 r.totale_vp if giocato else None,
                 r.totale_diff if giocato else None,
@@ -139,11 +149,53 @@ def _chiave(nome) -> str:
     return _pulisci(nome).casefold()
 
 
+def _abbina_score(score, nomi, avvisi) -> dict:
+    """
+    score : lista di (nome, punti) dal foglio "score iniziale"
+    nomi  : dict chiave -> nome usato nelle partite / in classifica
+    Restituisce chiave -> punti. Prima i nomi identici, poi quelli simili
+    (nome mancante o un errore di battitura), solo se il candidato e' uno solo.
+    """
+    trovati, da_cercare = {}, []
+    for nome, punti in score:
+        k = _chiave(nome)
+        if k in nomi:
+            if k in trovati:
+                avvisi.append(f"'{_pulisci(nome)}' compare due volte in '{FOGLIO_SCORE}': "
+                              "uso il primo valore.")
+            else:
+                trovati[k] = punti
+        else:
+            da_cercare.append((k, nome, punti))
+
+    def simile(a, b):
+        pa, pb = set(a.split()), set(b.split())
+        if min(len(pa), len(pb)) >= 2 and (pa <= pb or pb <= pa):
+            return True                          # "giorgi anna" / "giorgi anna maria"
+        return difflib.SequenceMatcher(None, a, b).ratio() >= 0.93      # "gabriela"
+
+    liberi = [k for k in nomi if k not in trovati]
+    for k, nome, punti in da_cercare:
+        candidati = [c for c in liberi if simile(k, c)]
+        if len(candidati) == 1:
+            trovati[candidati[0]] = punti
+            liberi.remove(candidati[0])
+            avvisi.append(f"Score iniziale: '{_pulisci(nome)}' abbinato a '{nomi[candidati[0]]}'.")
+        else:
+            nomi[k] = _pulisci(nome)
+            trovati[k] = punti
+            avvisi.append(f"Score iniziale: '{_pulisci(nome)}' non corrisponde a nessun giocatore: "
+                          "aggiunto in classifica.")
+    return trovati
+
+
 def calcola_classifica(partite, elenco_nomi=(), smazzate: int = 4,
                        spareggio: str = "nessuno", ordina: bool = True,
                        vp_assenti: int | None = VP_ASSENTE,
-                       assenza_per_partita: bool = True) -> Classifica:
+                       assenza_per_partita: bool = True,
+                       score_iniziale=()) -> Classifica:
     """
+    score_iniziale : lista di (nome, punti di partenza), sommati al totale VP
     partite      : lista di Partita
     elenco_nomi  : nomi gia' noti (colonna A del foglio classifica). Serve a
                    riconoscere il nome "ufficiale" e a segnalare errori di battitura.
@@ -202,6 +254,19 @@ def calcola_classifica(partite, elenco_nomi=(), smazzate: int = 4,
     for k in ordine_arrivo:                      # chi e' in elenco ma non ha giocato
         riga_di(k)
 
+    if score_iniziale:
+        nomi = {k: r.nome for k, r in righe.items()}
+        punti = _abbina_score(score_iniziale, nomi, avvisi)
+        for k, v in punti.items():
+            if k not in righe:                   # ha uno score ma non e' altrove
+                canonico[k] = nomi[k]
+                ordine_arrivo.append(k)
+            riga_di(k).iniziale = v
+        for k, r in righe.items():
+            if k not in punti:
+                avvisi.append(f"{r.nome} non ha uno score iniziale: parte da 0.")
+                r.iniziale = 0
+
     date = sorted({d for r in righe.values() for d in r.vp})
     # partite giocate in ciascuna data = massimo numero di volte in cui compare un giocatore
     n_partite = {d: max(r.giocate.get(d, 0) for r in righe.values()) for d in date}
@@ -229,11 +294,11 @@ def calcola_classifica(partite, elenco_nomi=(), smazzate: int = 4,
                           + (f": riceve {vp_assenti} VP per ogni partita." if vp_assenti is not None else ".")
                           + " Se non e' un giocatore, toglilo dall'elenco o controlla il nome.")
     for r in righe.values():
-        r.totale_vp = sum(r.vp.values())
+        r.totale_vp = sum(r.vp.values()) + (r.iniziale or 0)
         r.totale_diff = sum(r.diff.values())
 
-    hanno_giocato = [r for r in righe.values() if r.vp]
-    non_giocato = [r for r in righe.values() if not r.vp]
+    hanno_giocato = [r for r in righe.values() if r.vp or r.iniziale is not None]
+    non_giocato = [r for r in righe.values() if not r.vp and r.iniziale is None]
     hanno_giocato.sort(key=lambda r: (-r.totale_vp, -r.totale_diff, _chiave(r.nome)))
 
     def chiave_posizione(r):
@@ -251,7 +316,8 @@ def calcola_classifica(partite, elenco_nomi=(), smazzate: int = 4,
         elenco_finale = sorted(righe.values(), key=lambda r: ordine[_chiave(r.nome)])
     return Classifica(date=date, righe=elenco_finale, avvisi=avvisi,
                       smazzate=smazzate, spareggio=spareggio, vp_assenti=vp_assenti,
-                      assenza_per_partita=assenza_per_partita)
+                      assenza_per_partita=assenza_per_partita,
+                      con_score=bool(score_iniziale))
 
 
 def _assegna(riga: RigaClassifica, data, vp, diff):
@@ -321,9 +387,30 @@ def leggi_partite(wb):
     wc = _trova_foglio(wb, FOGLIO_CLASSIFICA, obbligatorio=False)
     if wc is not None:
         for (v,) in wc.iter_rows(min_row=2, max_col=1, values_only=True):
-            if isinstance(v, str) and v.strip():
+            if v is None or not str(v).strip():
+                break                            # sotto c'e' la legenda
+            if isinstance(v, str):
                 elenco.append(v)
     return partite, elenco, avvisi
+
+
+def leggi_score_iniziale(wb):
+    """Restituisce (lista di (nome, punti), avvisi). Lista vuota se il foglio non c'e'."""
+    score, avvisi = [], []
+    ws = _trova_foglio(wb, FOGLIO_SCORE, obbligatorio=False)
+    if ws is None:
+        return score, [f"Manca il foglio '{FOGLIO_SCORE}': classifica senza punteggio di partenza."]
+    for n_riga, r in enumerate(ws.iter_rows(max_col=2, values_only=True), start=1):
+        nome, punti = (*r, None, None)[:2]
+        if nome is None or not str(nome).strip():
+            continue
+        valore = _come_numero(punti)
+        if valore is None:
+            if n_riga > 1:                       # la riga 1 puo' essere un'intestazione
+                avvisi.append(f"Riga {n_riga} del foglio '{ws.title}' senza punteggio valido: ignorata.")
+            continue
+        score.append((str(nome), valore))
+    return score, avvisi
 
 
 def scrivi_classifica(wb, cl: Classifica):
@@ -347,6 +434,7 @@ def scrivi_classifica(wb, cl: Classifica):
         if isinstance(v, dt.date):
             cella.number_format = "dd/mm/yyyy"
     f_assente = Font(name="Calibri", size=11, italic=True, color="808080")
+    prima_data = 3 if cl.con_score else 2       # colonna della prima data
     for i, riga in enumerate(righe, start=2):
         assenze = cl.righe[i - 2].assenze
         for c, v in enumerate(riga, start=1):
@@ -354,7 +442,7 @@ def scrivi_classifica(wb, cl: Classifica):
             cella.font = f_bold if c in (1, n_col - 2, n_col) else f_base
             cella.border = bordo
             cella.alignment = Alignment(horizontal="left" if c == 1 else "center")
-            if 2 <= c <= n_col - 3 and cl.date[c - 2] in assenze:
+            if prima_data <= c <= n_col - 3 and cl.date[c - prima_data] in assenze:
                 cella.font = f_assente
                 cella.fill = PatternFill("solid", fgColor="F2F2F2")
 
@@ -387,9 +475,10 @@ def elabora_workbook(wb, smazzate=4, spareggio="nessuno", ordina=True,
     partite, elenco, avvisi = leggi_partite(wb)
     if progresso:
         progresso("lettura", len(partite))
+    score, avvisi_score = leggi_score_iniziale(wb)
     cl = calcola_classifica(partite, elenco, smazzate, spareggio, ordina, vp_assenti,
-                            assenza_per_partita)
-    cl.avvisi = avvisi + cl.avvisi
+                            assenza_per_partita, score)
+    cl.avvisi = avvisi + avvisi_score + cl.avvisi
     if progresso:
         progresso("calcolo", cl)
     scrivi_classifica(wb, cl)
@@ -426,11 +515,11 @@ def elabora_bytes(contenuto: bytes, **opzioni):
 # ════════════════════════════════════════════════════════════════════════════
 def _stampa(cl: Classifica):
     intestazione, righe = cl.tabella()
-    testa = ["Nomi"] + [d.strftime("%d/%m") for d in cl.date] + ["Tot VP", "Diff", "Pos"]
+    testa = ["Nomi"] + (["Iniz."] if cl.con_score else []) + [d.strftime("%d/%m") for d in cl.date] + ["Tot VP", "Diff", "Pos"]
     print("\n" + "".join(f"{t:<24}" if i == 0 else f"{t:>8}" for i, t in enumerate(testa)))
     for r in righe:
         celle = ["" if v is None else (f"{v:g}" if isinstance(v, float) else str(v)) for v in r]
-        for j, d in enumerate(cl.date, start=1):          # * = assente
+        for j, d in enumerate(cl.date, start=2 if cl.con_score else 1):   # * = assente
             if d in cl.righe[righe.index(r)].assenze:
                 celle[j] += "*"
         print("".join(f"{c:<24}" if i == 0 else f"{c:>8}" for i, c in enumerate(celle)))
