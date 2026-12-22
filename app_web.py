@@ -57,18 +57,20 @@ st.markdown('<div class="sottotitolo-app">Torneo Mitchell · Università di tutt
 
 
 def elabora_solo_partite(raw_bytes: bytes, smazzate: int = 4, spareggio: str = "nessuno"):
-    """Legge SOLO dal foglio 'partite effettuate', ignorando il vecchio foglio 'classifica'."""
+    """Legge 'partite effettuate' e 'score iniziale', ignorando il vecchio foglio 'classifica'."""
     wb = openpyxl.load_workbook(io.BytesIO(raw_bytes))
     partite, _, avvisi = cb.leggi_partite(wb)
+    score, avvisi_score = cb.leggi_score_iniziale(wb)
     
-    # elenco_nomi=[] forza il calcolo usando solo i giocatori presenti nelle partite
+    # elenco_nomi=[]: i giocatori arrivano dalle partite e dallo score iniziale
     cl = cb.calcola_classifica(
         partite=partite,
         elenco_nomi=[],
         smazzate=smazzate,
-        spareggio=spareggio
+        spareggio=spareggio,
+        score_iniziale=score
     )
-    cl.avvisi = avvisi + cl.avvisi
+    cl.avvisi = avvisi + avvisi_score + cl.avvisi
     
     # Riscrive il foglio 'classifica' pulito per il download Excel
     cb.scrivi_classifica(wb, cl)
@@ -152,11 +154,13 @@ if cl_da_mostrare is not None:
 
         intestazione, righe = cl_da_mostrare.tabella()
         date_str = [d.strftime("%d/%m/%y") for d in cl_da_mostrare.date]
-        colonne_mobile = ["Pos.", "Giocatore", "Tot. VP", "Diff.", *date_str]
+        colonne_score = ["Iniziale"] if cl_da_mostrare.con_score else []
+        colonne_mobile = ["Pos.", "Giocatore", "Tot. VP", "Diff.", *colonne_score, *date_str]
         
         righe_formattate = []
         for n, riga in enumerate(righe):
             nome, *resto = riga
+            iniziale = [str(resto.pop(0))] if cl_da_mostrare.con_score else []
             ass = cl_da_mostrare.righe[n].assenze
             vp = ["–" if v is None else (f"{v}*" if cl_da_mostrare.date[i] in ass else str(v))
                   for i, v in enumerate(resto[:len(cl_da_mostrare.date)])]
@@ -166,7 +170,7 @@ if cl_da_mostrare is not None:
             tot_str = "–" if tot is None else str(tot)
             diff_str = "–" if diff is None else f"{int(round(diff)):+d}".replace("+0", "0")
             
-            righe_formattate.append([pos_str, nome, tot_str, diff_str, *vp])
+            righe_formattate.append([pos_str, nome, tot_str, diff_str, *iniziale, *vp])
 
         df = pd.DataFrame(righe_formattate, columns=colonne_mobile)
         
